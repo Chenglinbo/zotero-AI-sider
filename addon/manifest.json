@@ -1,0 +1,18 @@
+{
+    "manifest_version": 2,
+    "name": "Zotero Gemini",
+    "version": "1.0.15",
+    "description": "Gemini sidebar for Zotero",
+    "author": "cheng",
+    "icons": {
+        "48": "content/icons/favicon@0.5x.png",
+        "96": "content/icons/favicon.png"
+    },
+    "applications": {
+        "zotero": {
+            "id": "zotero-gemini@cheng",
+            "strict_min_version": "6.999",
+            "strict_max_version": "8.*"
+        }
+    }
+}
