@@ -1,167 +1,278 @@
 import { SidebarView } from "./modules/sidebar";
 
+type MenuConfig = {
+    label: string;
+    prompt: string;
+};
+
+const PLUGIN_ID = "zotero-gemini@cheng";
+const PREF_DEFAULTS_SCRIPT = "chrome://zoterogemini/content/menu-config-defaults.js";
+const MENU_CONFIG_FALLBACK: MenuConfig[] = [
+    { label: "Gemini 解释含义", prompt: "请解释以下段落的含义：" },
+    { label: "Gemini 进行总结", prompt: "请总结以下段落：" },
+];
+const loadedMenuConfig = loadMenuConfigSettings();
+const PREF_KEY_MENU_CONFIG = loadedMenuConfig.prefKey;
+const DEFAULT_MENU_CONFIG = loadedMenuConfig.defaults;
+
 let sidebarViews: Map<Window, SidebarView> = new Map();
+let readerListenersRegistered = false;
+
+function cloneMenuConfigs(configs: MenuConfig[]) {
+    return configs.map((config) => ({ ...config }));
+}
+
+function normalizeMenuConfigs(value: unknown) {
+    if (!Array.isArray(value)) return [] as MenuConfig[];
+
+    return value
+        .map((item) => {
+            if (!item || typeof item !== "object") return null;
+            const label = typeof (item as any).label === "string" ? (item as any).label.trim() : "";
+            const prompt = typeof (item as any).prompt === "string" ? (item as any).prompt.trim() : "";
+            if (!label || !prompt) return null;
+            return { label, prompt };
+        })
+        .filter((item): item is MenuConfig => Boolean(item));
+}
+
+function loadMenuConfigSettings() {
+    const scope: any = {};
+    let prefKey = "extensions.zotero-gemini.menu-config";
+    let defaults = cloneMenuConfigs(MENU_CONFIG_FALLBACK);
+
+    try {
+        Services.scriptloader.loadSubScript(PREF_DEFAULTS_SCRIPT, scope);
+        if (typeof scope.ZoteroGeminiMenuConfigPrefKey === "string" && scope.ZoteroGeminiMenuConfigPrefKey.trim()) {
+            prefKey = scope.ZoteroGeminiMenuConfigPrefKey.trim();
+        }
+        const normalizedDefaults = normalizeMenuConfigs(scope.ZoteroGeminiMenuConfigDefaults);
+        if (normalizedDefaults.length) {
+            defaults = normalizedDefaults;
+        }
+    } catch (error) {
+        Zotero.debug("[Gemini] Failed to load menu config defaults: " + error);
+    }
+
+    return { prefKey, defaults };
+}
+
+function getMenuConfigs() {
+    try {
+        const prefValue = Zotero.Prefs.get(PREF_KEY_MENU_CONFIG);
+        if (typeof prefValue === "string" && prefValue.trim()) {
+            const normalized = normalizeMenuConfigs(JSON.parse(prefValue));
+            if (normalized.length) {
+                return normalized;
+            }
+        }
+    } catch (error) {
+        Zotero.debug("[Gemini] Error reading menu config pref: " + error);
+    }
+
+    return cloneMenuConfigs(DEFAULT_MENU_CONFIG);
+}
+
+function buildPrompt(prefix: string, text: string) {
+    const trimmedPrefix = prefix.trim();
+    const suffix = /[：:]$/.test(trimmedPrefix) ? "" : "：";
+    return `${trimmedPrefix}${suffix}\n\n"${text}"`;
+}
+
+function getTargetWindow(reader: any, doc?: Document) {
+    const readerWindow = reader?._window || reader?._iframeWindow?.top;
+    if (readerWindow && sidebarViews.has(readerWindow)) {
+        return readerWindow as Window;
+    }
+
+    const docWindow = doc?.defaultView?.top;
+    if (docWindow && sidebarViews.has(docWindow as Window)) {
+        return docWindow as Window;
+    }
+
+    const focusedWindow = Zotero.getMainWindows().find((candidate) => candidate.document.hasFocus?.());
+    if (focusedWindow && sidebarViews.has(focusedWindow as Window)) {
+        return focusedWindow as Window;
+    }
+
+    return null;
+}
+
+async function openPromptForWindow(targetWindow: Window | null, prompt: string) {
+    if (!targetWindow) return;
+    const sidebar = sidebarViews.get(targetWindow);
+    if (!sidebar) return;
+
+    sidebar.toggle(true);
+    await sidebar.injectPrompt(prompt);
+}
+
+function extractSelectionText(eventType: string, event: any) {
+    const { reader, doc, params } = event;
+
+    try {
+        if (reader && typeof reader.getSelection === "function") {
+            const selection = reader.getSelection()?.toString()?.trim();
+            if (selection) return selection;
+        }
+
+        if (eventType === "renderTextSelectionPopup") {
+            const popupText = params?.annotation?.text?.toString()?.trim();
+            if (popupText) return popupText;
+        }
+
+        const iframeSelection = reader?._iframeWindow?.getSelection?.()?.toString?.()?.trim?.();
+        if (iframeSelection) return iframeSelection;
+
+        const docSelection = doc?.getSelection?.()?.toString?.()?.trim?.();
+        if (docSelection) return docSelection;
+    } catch (error) {
+        Zotero.debug("[Gemini] Error getting selection text: " + error);
+    }
+
+    return "";
+}
+
+function attachViewMenuItem(win: _ZoteroTypes.MainWindow, sidebar: SidebarView) {
+    const doc = win.document;
+    const viewMenuPopup = doc.getElementById("menu_viewPopup");
+    if (!viewMenuPopup || doc.getElementById("zotero-gemini-view-menu-item")) {
+        return;
+    }
+
+    const menuItem = doc.createElementNS("http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul", "menuitem") as any;
+    menuItem.id = "zotero-gemini-view-menu-item";
+    menuItem.setAttribute("label", "打开 Gemini 侧边栏");
+    menuItem.addEventListener("command", () => sidebar.toggle(), true);
+    viewMenuPopup.appendChild(menuItem);
+}
+
+function attachShortcuts(win: _ZoteroTypes.MainWindow, sidebar: SidebarView) {
+    const shortcutHandler = (event: KeyboardEvent) => {
+        const key = event.key.toLowerCase();
+        if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && key === "b") {
+            event.preventDefault();
+            event.stopPropagation();
+            sidebar.toggle();
+            return;
+        }
+
+        if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && key === "n") {
+            event.preventDefault();
+            event.stopPropagation();
+            sidebar.toggle(true);
+            void sidebar.attachActivePDF();
+        }
+    };
+
+    (win as any).__zoteroGeminiKeyHandler = shortcutHandler;
+    win.addEventListener("keydown", shortcutHandler, true);
+}
+
+function cleanupWindow(win: Window) {
+    win.document.getElementById("zotero-gemini-view-menu-item")?.remove();
+    const handler = (win as any).__zoteroGeminiKeyHandler;
+    if (handler) {
+        win.removeEventListener("keydown", handler, true);
+        delete (win as any).__zoteroGeminiKeyHandler;
+    }
+}
+
+function registerReaderListeners() {
+    if (readerListenersRegistered) return;
+
+    const readerExists = typeof Zotero.Reader !== "undefined";
+    const hasRegister = readerExists && typeof Zotero.Reader.registerEventListener === "function";
+    if (!hasRegister) return;
+
+    const handleReaderEvent = async (eventType: string, event: any) => {
+        const text = extractSelectionText(eventType, event);
+        if (!text) return;
+
+        const targetWindow = getTargetWindow(event.reader, event.doc);
+        if (!targetWindow) return;
+
+        if (eventType === "renderTextSelectionPopup") {
+            const container = event.doc.createElement("div");
+            container.style.display = "flex";
+            container.style.flexDirection = "column";
+            container.style.gap = "4px";
+            container.style.marginTop = "4px";
+
+            const menuConfigs = getMenuConfigs();
+            menuConfigs.forEach((config) => {
+                const button = event.doc.createElement("button");
+                button.textContent = config.label;
+                button.style.cssText = "padding:4px 8px;border:1px solid #ccc;border-radius:4px;cursor:pointer;font-size:12px;background:transparent;";
+                button.addEventListener("click", (clickEvent) => {
+                    clickEvent.preventDefault();
+                    clickEvent.stopPropagation();
+                    void openPromptForWindow(targetWindow, buildPrompt(config.prompt, text));
+                }, true);
+                container.appendChild(button);
+            });
+
+            event.append(container);
+            return;
+        }
+
+        getMenuConfigs().forEach((config) => {
+            event.append({
+                label: config.label,
+                onCommand: () => {
+                    void openPromptForWindow(targetWindow, buildPrompt(config.prompt, text));
+                },
+            });
+        });
+    };
+
+    ["renderTextSelectionPopup", "createSelectorContextMenu", "createAnnotationContextMenu"].forEach((eventType) => {
+        Zotero.Reader.registerEventListener(eventType as any, (event: any) => {
+            void handleReaderEvent(eventType, event);
+        }, PLUGIN_ID);
+    });
+
+    readerListenersRegistered = true;
+}
 
 async function onStartup() {
-    Zotero.debug("[Gemini] hooks.ts: onStartup triggered.");
-    // @ts-ignore
-    Services.prompt.alert(null, "Gemini Debug", "插件 Startup 开始执行");
     await Zotero.uiReadyPromise;
 
     try {
-        // 核心修复点：遍历现存主窗口并初始化
-        const wins = Zotero.getMainWindows();
-        for (const win of wins) {
+        if (typeof Zotero.PreferencePanes !== "undefined") {
+            await Zotero.PreferencePanes.register({
+                pluginID: PLUGIN_ID,
+                src: "chrome://zoterogemini/content/preferences.xhtml",
+                scripts: [
+                    "chrome://zoterogemini/content/menu-config-defaults.js",
+                    "chrome://zoterogemini/content/preferences.js",
+                ],
+                label: "Zotero Gemini",
+                image: "chrome://zoterogemini/content/icons/favicon@0.5x.png",
+            });
+        }
+
+        for (const win of Zotero.getMainWindows()) {
             await initializeWindow(win);
         }
 
         try {
-            // 注册监听器，捕获未来新打开的窗口 (旧版 ztoolkit 可能不支持 UI 对象，加上 try-catch 保护整个主流程)
             (Zotero as any).ZoteroGemini.data.ztoolkit.UI.registerWindowLoadListener(async (win: any) => {
                 await initializeWindow(win);
             });
-        } catch (e) {
-            Zotero.debug("[Gemini] Notice: ztoolkit.UI.registerWindowLoadListener unavailable: " + e);
+        } catch (error) {
+            Zotero.debug("[Gemini] Window load listener unavailable: " + error);
         }
 
-        // ===== DEBUG：注册 PDF 划词面板功能 =====
-        // @ts-ignore
-        const readerExists = typeof Zotero.Reader !== "undefined";
-        // @ts-ignore
-        const hasRegister = readerExists && typeof Zotero.Reader.registerEventListener === "function";
-
-        // @ts-ignore
-        Services.prompt.alert(null, "Gemini Debug", `Reader架构检测: Reader对象=${readerExists}, registerEventListener=${hasRegister}`);
-
-        if (hasRegister) {
-            // 同时注册多个事件来测试哪个会被触发
-            const eventTypes = [
-                "renderTextSelectionPopup",
-                "createSelectorContextMenu",
-                "createAnnotationContextMenu",
-            ];
-
-            for (const eventType of eventTypes) {
-                try {
-                    Zotero.Reader.registerEventListener(eventType as any, (event: any) => {
-                        // @ts-ignore
-                        // Services.prompt.alert(null, "Gemini Debug", `事件 "${eventType}" 被触发了！`);
-
-                        const { reader, doc, params, append } = event;
-
-                        let text = "";
-                        try {
-                            // Zotero 8 核心适配：优先使用阅读器原有的 getSelection
-                            if (reader && typeof reader.getSelection === 'function') {
-                                text = reader.getSelection()?.toString() || "";
-                            }
-
-                            // 降级方案 1：针对 renderTextSelectionPopup 事件中的参数
-                            if (!text && eventType === "renderTextSelectionPopup") {
-                                text = params?.annotation?.text || "";
-                            }
-
-                            // 降级方案 2：如果是旧版 Zotero 或其他情况
-                            if (!text) {
-                                // @ts-ignore
-                                text = reader?._iframeWindow?.getSelection()?.toString() || "";
-                            }
-
-                            if (!text) {
-                                text = doc?.getSelection()?.toString() || "";
-                            }
-                        } catch (e) {
-                            Zotero.debug("[Gemini] Error getting text: " + e);
-                        }
-
-                        if (!text || text.trim() === "") return;
-
-                        if (eventType === "renderTextSelectionPopup") {
-                            // renderTextSelectionPopup 使用 DOM 注入方式
-                            const container = doc.createElement("div");
-                            container.style.display = "flex";
-                            container.style.flexDirection = "column";
-                            container.style.gap = "4px";
-                            container.style.marginTop = "4px";
-
-                            const makeBtn = (label: string, promptPrefix: string) => {
-                                const btn = doc.createElement("button");
-                                btn.textContent = label;
-                                btn.style.cssText = "padding:4px 8px;border:1px solid #ccc;border-radius:4px;cursor:pointer;font-size:12px;background:transparent;";
-
-                                // 【终极破解】：PDF.js 取消选区通常在 mousedown 或 pointerdown 阶段执行并截断事件
-                                // 或者在 mouseup 发生前就把整个选区 DOM 抹除了。
-                                // 必须使用 addEventListener 的 capture 阶段抢在阅读器之前执行
-                                const clickHandler = (e: MouseEvent | PointerEvent) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-
-                                    const prompt = `${promptPrefix}：\n\n"${text}"`;
-                                    sidebarViews.forEach(sidebar => {
-                                        sidebar.toggle(true);
-                                        sidebar.injectPrompt(prompt);
-                                    });
-                                };
-
-                                // 暴力拦截所有潜在阻断阶段
-                                btn.addEventListener("pointerdown", clickHandler, true);
-                                btn.addEventListener("mousedown", clickHandler, true);
-                                btn.addEventListener("pointerup", clickHandler, true);
-                                btn.addEventListener("mouseup", clickHandler, true);
-                                btn.addEventListener("click", clickHandler, true);
-
-                                return btn;
-                            };
-
-                            container.appendChild(makeBtn("Gemini 解释含义", "请解释含义以下段落"));
-                            container.appendChild(makeBtn("Gemini 进行总结", "请进行总结以下段落"));
-                            append(container);
-                        } else {
-                            // createSelectorContextMenu / createAnnotationContextMenu 使用对象注入
-                            append({
-                                // @ts-ignore
-                                label: "Gemini 解释含义",
-                                onCommand: () => {
-                                    const prompt = `请解释含义以下段落：\n\n"${text}"`;
-                                    sidebarViews.forEach(sidebar => {
-                                        sidebar.toggle(true);
-                                        sidebar.injectPrompt(prompt);
-                                    });
-                                }
-                            });
-                            append({
-                                // @ts-ignore
-                                label: "Gemini 进行总结",
-                                onCommand: () => {
-                                    const prompt = `请进行总结以下段落：\n\n"${text}"`;
-                                    sidebarViews.forEach(sidebar => {
-                                        sidebar.toggle(true);
-                                        sidebar.injectPrompt(prompt);
-                                    });
-                                }
-                            });
-                        }
-                    }, "zotero-gemini@cheng");
-                    // @ts-ignore
-                    // Services.prompt.alert(null, "Gemini Debug", `事件 "${eventType}" 注册成功！`);
-                } catch (e) {
-                    // @ts-ignore
-                    // Services.prompt.alert(null, "Gemini Debug", `事件 "${eventType}" 注册失败: ${e}`);
-                }
-            }
-        }
-    } catch (e) {
-        Zotero.debug("[Gemini] hooks.ts: Error in onStartup: " + e);
+        registerReaderListeners();
+    } catch (error) {
+        Zotero.debug("[Gemini] Error in onStartup: " + error);
     }
 }
 
-// 将核心初始化逻辑提取为独立函数
 async function initializeWindow(win: _ZoteroTypes.MainWindow) {
     if (sidebarViews.has(win)) return;
 
-    Zotero.debug("[Gemini] hooks.ts: initializeWindow triggered.");
-
-    // 等待 DOM 加载完毕，防止直接挂载失败
     if (win.document.readyState !== "complete" && win.document.readyState !== "interactive") {
         await new Promise<void>((resolve) => {
             win.addEventListener("load", () => resolve(), { once: true });
@@ -172,95 +283,35 @@ async function initializeWindow(win: _ZoteroTypes.MainWindow) {
         const sidebar = new SidebarView(win);
         await sidebar.init();
         sidebarViews.set(win, sidebar);
-        Zotero.debug("[Gemini] hooks.ts: Sidebar initialized for window.");
-
-        // ---------- 1. 挂载菜单项 ----------
-        try {
-            const doc = win.document;
-            const viewMenuPopup = doc.getElementById('menu_viewPopup');
-
-            if (viewMenuPopup) {
-                // 原生 DOM 注入方式，绝对不会出现无内容的情况
-                const menuItem = doc.createElementNS("http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul", "menuitem") as any;
-                menuItem.setAttribute("id", "zotero-gemini-view-menu-item");
-                menuItem.setAttribute("label", "打开 Gemini 侧边栏");
-                menuItem.addEventListener("command", () => {
-                    Zotero.debug("[Gemini] Menu: Item clicked via DOM injection.");
-                    sidebar.toggle();
-                });
-                viewMenuPopup.appendChild(menuItem);
-                Zotero.debug("[Gemini] hooks.ts: Menu item injected via DOM.");
-            } else {
-                Zotero.debug("[Gemini] hooks.ts: Error - menu_viewPopup not found.");
-            }
-        } catch (e) {
-            Zotero.debug("[Gemini] hooks.ts: Error injecting menu item: " + e);
-        }
-
-        // ---------- 2. 绑定快捷键 ----------
-        // 完全抛弃 ztoolkit 的快捷键封装，改为最纯粹的原生 DOM keydown 监听
-        // Alt+B： (event.altKey && event.key.toLowerCase() === 'b')
-        const shortcutHandler = (e: KeyboardEvent) => {
-            const lowKey = e.key.toLowerCase();
-            // 匹配 Alt+B: Toggle Sidebar
-            if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && lowKey === 'b') {
-                Zotero.debug("[Gemini] Key Alt+B pressed.");
-                e.preventDefault();
-                e.stopPropagation();
-                sidebar.toggle();
-            }
-            // 匹配 Alt+N: Attach PDF (NEW)
-            if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && lowKey === 'n') {
-                Zotero.debug("[Gemini] Key Alt+N pressed.");
-                e.preventDefault();
-                e.stopPropagation();
-                // 强制显示并执行附件发送
-                sidebar.toggle(true);
-                sidebar.attachActivePDF();
-            }
-        };
-
-        // 将监听器保存在 window 对象上以便注销时精确移除
-        (win as any).__zoteroGeminiKeyHandler = shortcutHandler;
-        win.addEventListener("keydown", shortcutHandler, true); // true 表示使用捕获阶段，最高优先级
-
-    } catch (e) {
-        Zotero.debug("[Gemini] hooks.ts: Error in initializeWindow: " + e);
+        attachViewMenuItem(win, sidebar);
+        attachShortcuts(win, sidebar);
+    } catch (error) {
+        Zotero.debug("[Gemini] Error initializing window: " + error);
     }
 }
 
 async function onMainWindowLoad(win: _ZoteroTypes.MainWindow) {
-    // onMainWindowLoad 现在作为备用方案
     await initializeWindow(win);
 }
 
 async function onMainWindowUnload(win: Window) {
-    Zotero.debug("[Gemini] hooks.ts: onMainWindowUnload.");
-    const doc = win.document;
-    doc.getElementById("zotero-gemini-view-menu-item")?.remove();
     sidebarViews.get(win)?.remove();
     sidebarViews.delete(win);
-
-    const handler = (win as any).__zoteroGeminiKeyHandler;
-    if (handler) {
-        win.removeEventListener("keydown", handler, true);
-    }
+    cleanupWindow(win);
 }
 
 function onShutdown() {
-    Zotero.debug("[Gemini] hooks.ts: onShutdown.");
     sidebarViews.forEach((view, win) => {
-        win.document.getElementById("zotero-gemini-view-menu-item")?.remove();
         view.remove();
-
-        const handler = (win as any).__zoteroGeminiKeyHandler;
-        if (handler) {
-            win.removeEventListener("keydown", handler, true);
-        }
+        cleanupWindow(win);
     });
+    sidebarViews.clear();
 
-    // 注销所有 ztoolkit 关联
-    (Zotero as any).ZoteroGemini.data.ztoolkit.unregisterAll();
+    try {
+        (Zotero as any).ZoteroGemini.data.ztoolkit.unregisterAll();
+    } catch (error) {
+        Zotero.debug("[Gemini] ztoolkit cleanup skipped: " + error);
+    }
 }
 
 export default {

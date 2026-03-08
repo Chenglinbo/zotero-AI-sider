@@ -14,5 +14,6 @@
             "strict_min_version": "6.999",
             "strict_max_version": "8.*"
         }
-    }
+    },
+    "options_page": "content/preferences.xhtml"
 }

@@ -8,7 +8,7 @@
     "addonID": "zotero-gemini@cheng",
     "addonRef": "zoterogemini",
     "addonInstance": "ZoteroGemini",
-    "prefsPrefix": "extensions.zotero.zoterogemini"
+    "prefsPrefix": "extensions.zotero-gemini"
   },
   "author": "cheng",
   "repository": {

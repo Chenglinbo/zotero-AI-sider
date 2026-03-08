@@ -1,0 +1,35 @@
+<vbox
+    id="zotero-gemini-pref-pane"
+    xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+    xmlns:html="http://www.w3.org/1999/xhtml"
+    flex="1"
+    onload="ZoteroGeminiPreferences.init()"
+>
+    <vbox class="main-section">
+        <groupbox>
+            <label>
+                <html:h2>划词菜单配置</html:h2>
+            </label>
+            <description>格式: [{"label": "菜单名称", "prompt": "提示词前缀"}]</description>
+            <html:textarea
+                id="zotero-gemini-menu-config"
+                style="width: 100%; min-height: 320px; font-family: monospace; padding: 10px; margin-top: 8px; resize: vertical;"
+            ></html:textarea>
+            <hbox align="center" pack="end" style="margin-top: 12px;">
+                <html:span id="save-status" style="color: #0a7f38; font-weight: 600; display: none; margin-right: 12px;">
+                    设置已保存
+                </html:span>
+                <button
+                    id="zotero-gemini-reset-btn"
+                    label="恢复默认"
+                    oncommand="ZoteroGeminiPreferences.resetDefaults()"
+                />
+                <button
+                    id="zotero-gemini-save-btn"
+                    label="保存设置"
+                    oncommand="ZoteroGeminiPreferences.save()"
+                />
+            </hbox>
+        </groupbox>
+    </vbox>
+</vbox>
