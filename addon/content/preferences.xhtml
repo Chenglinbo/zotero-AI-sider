@@ -3,33 +3,368 @@
     xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
     xmlns:html="http://www.w3.org/1999/xhtml"
     flex="1"
-    onload="ZoteroGeminiPreferences.init()"
 >
-    <vbox class="main-section">
-        <groupbox>
-            <label>
-                <html:h2>划词菜单配置</html:h2>
-            </label>
-            <description>格式: [{"label": "菜单名称", "prompt": "提示词前缀"}]</description>
-            <html:textarea
-                id="zotero-gemini-menu-config"
-                style="width: 100%; min-height: 320px; font-family: monospace; padding: 10px; margin-top: 8px; resize: vertical;"
-            ></html:textarea>
-            <hbox align="center" pack="end" style="margin-top: 12px;">
-                <html:span id="save-status" style="color: #0a7f38; font-weight: 600; display: none; margin-right: 12px;">
-                    设置已保存
-                </html:span>
-                <button
-                    id="zotero-gemini-reset-btn"
-                    label="恢复默认"
-                    oncommand="ZoteroGeminiPreferences.resetDefaults()"
-                />
-                <button
-                    id="zotero-gemini-save-btn"
-                    label="保存设置"
-                    oncommand="ZoteroGeminiPreferences.save()"
-                />
+    <html:style><![CDATA[
+        .zg-settings-shell {
+            max-width: 920px;
+            padding: 12px 8px 24px;
+        }
+
+        .zg-settings-card {
+            margin-bottom: 16px;
+            padding: 16px;
+            border: 1px solid rgba(15, 23, 42, 0.12);
+            border-radius: 12px;
+            background: linear-gradient(180deg, rgba(255,255,255,0.98), rgba(247,248,250,0.98));
+            box-shadow: 0 6px 18px rgba(15, 23, 42, 0.04);
+        }
+
+        .zg-settings-title {
+            margin: 0;
+            font-size: 17px;
+            font-weight: 700;
+            color: #1f2937;
+        }
+
+        .zg-settings-desc {
+            margin: 8px 0 0;
+            color: #475467;
+            line-height: 1.6;
+            font-size: 13px;
+        }
+
+        .zg-shortcut-list,
+        .zg-menu-list {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            margin-top: 14px;
+        }
+
+        .zg-shortcut-item,
+        .zg-menu-item {
+            padding: 14px;
+            border: 1px solid #d7dee7;
+            border-radius: 10px;
+            background: #f8fafc;
+        }
+
+        .zg-item-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 10px;
+        }
+
+        .zg-item-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: #1f2937;
+        }
+
+        .zg-item-desc {
+            margin: 0;
+            color: #667085;
+            font-size: 12px;
+            line-height: 1.6;
+        }
+
+        .zg-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px 12px;
+        }
+
+        .zg-field-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            margin-top: 10px;
+        }
+
+        .zg-field-label {
+            font-size: 13px;
+            font-weight: 600;
+            color: #344054;
+        }
+
+        .zg-input,
+        .zg-select,
+        .zg-textarea,
+        .zg-action-button,
+        .zg-delete-button {
+            box-sizing: border-box;
+            font-size: 13px;
+        }
+
+        .zg-input,
+        .zg-select,
+        .zg-textarea {
+            width: 100%;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 10px 12px;
+            background: #fff;
+            color: #111827;
+        }
+
+        .zg-textarea {
+            min-height: 92px;
+            line-height: 1.5;
+            resize: vertical;
+        }
+
+        .zg-textarea-large {
+            min-height: 128px;
+        }
+
+        .zg-input:focus,
+        .zg-select:focus,
+        .zg-textarea:focus {
+            outline: none;
+            border-color: #2563eb;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+        }
+
+        .zg-action-button,
+        .zg-delete-button {
+            border: 1px solid #cbd5e1;
+            border-radius: 999px;
+            padding: 6px 12px;
+            background: #fff;
+            color: #344054;
+            cursor: pointer;
+        }
+
+        .zg-delete-button {
+            color: #b42318;
+            border-color: rgba(180, 35, 24, 0.2);
+            background: rgba(180, 35, 24, 0.04);
+        }
+
+        .zg-delete-button:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+
+        .zg-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-top: 14px;
+        }
+
+        .zg-status {
+            color: #0a7f38;
+            font-size: 12px;
+            font-weight: 600;
+            visibility: hidden;
+        }
+
+        .zg-help {
+            margin-top: 12px;
+            color: #667085;
+            font-size: 12px;
+            line-height: 1.6;
+        }
+
+        .zg-preview-note,
+        .zg-shortcut-note {
+            color: #667085;
+            font-size: 12px;
+            line-height: 1.6;
+        }
+
+        .zg-shortcut-note-warning {
+            color: #b42318;
+            font-weight: 600;
+        }
+
+        .zg-preview {
+            margin: 0;
+            padding: 10px 12px;
+            border: 1px dashed #cbd5e1;
+            border-radius: 8px;
+            background: #f1f5f9;
+            color: #334155;
+            white-space: pre-wrap;
+            font-size: 12px;
+            line-height: 1.6;
+            font-family: Consolas, "Courier New", monospace;
+        }
+
+        .zg-inline-toggle {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            margin-top: 14px;
+            padding: 14px;
+            border: 1px solid #d7dee7;
+            border-radius: 10px;
+            background: #f8fafc;
+        }
+
+        .zg-checkbox {
+            margin-top: 2px;
+        }
+
+        .zg-inline-toggle-body {
+            display: flex;
+            flex: 1;
+            flex-direction: column;
+            gap: 8px;
+            min-width: 0;
+        }
+
+        .zg-details {
+            margin-top: 14px;
+            border-top: 1px solid rgba(15, 23, 42, 0.08);
+            padding-top: 14px;
+        }
+
+        .zg-details-summary {
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 600;
+            color: #344054;
+        }
+
+        .zg-shortcut-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 12px;
+            background: #fff;
+            border: 1px solid #d7dee7;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        .zg-shortcut-table th,
+        .zg-shortcut-table td {
+            border-bottom: 1px solid #e5e7eb;
+            padding: 10px 12px;
+            text-align: left;
+            font-size: 12px;
+            color: #334155;
+            vertical-align: top;
+        }
+
+        .zg-shortcut-table th {
+            background: #f8fafc;
+            color: #475467;
+            font-weight: 700;
+        }
+
+        .zg-shortcut-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        @media (max-width: 680px) {
+            .zg-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    ]]></html:style>
+
+    <vbox class="main-section" flex="1">
+        <html:div class="zg-settings-shell">
+            <html:div class="zg-settings-card">
+                <html:h2 class="zg-settings-title">快捷键</html:h2>
+                <html:p class="zg-settings-desc">
+                    这里可以直接设置插件的快捷键。每个动作都用下拉框选择，不需要自己手写格式。
+                </html:p>
+                <html:div id="zotero-gemini-shortcut-list" class="zg-shortcut-list"></html:div>
+
+                <html:details class="zg-details">
+                    <html:summary class="zg-details-summary">查看 Zotero 默认常见已占用快捷键</html:summary>
+                    <html:p class="zg-help">
+                        下表按 Zotero 默认键位整理。如果你自己改过 Zotero 原生快捷键，请以本机实际设置为准。
+                    </html:p>
+                    <html:table class="zg-shortcut-table">
+                        <html:thead>
+                            <html:tr>
+                                <html:th>快捷键</html:th>
+                                <html:th>默认用途</html:th>
+                            </html:tr>
+                        </html:thead>
+                        <html:tbody>
+                            <html:tr><html:td>Ctrl + A</html:td><html:td>全选</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + C</html:td><html:td>复制</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + F</html:td><html:td>查找</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + G</html:td><html:td>查找下一个</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + I</html:td><html:td>导入</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Q</html:td><html:td>退出 Zotero</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Tab</html:td><html:td>切换标签页</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + V</html:td><html:td>粘贴</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + W</html:td><html:td>关闭当前标签页</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + X</html:td><html:td>剪切</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Y</html:td><html:td>重做</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Z</html:td><html:td>撤销</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + ;</html:td><html:td>标签菜单</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + PageUp</html:td><html:td>上一标签页</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + PageDown</html:td><html:td>下一标签页</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + A</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + C</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + F</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + I</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + K</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + L</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + N</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + O</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + R</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + S</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + T</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                            <html:tr><html:td>Ctrl + Shift + Y</html:td><html:td>Zotero 默认高级动作</html:td></html:tr>
+                        </html:tbody>
+                    </html:table>
+                </html:details>
+            </html:div>
+
+            <html:div class="zg-settings-card">
+                <html:h2 class="zg-settings-title">划词菜单</html:h2>
+                <html:p class="zg-settings-desc">
+                    这里控制 PDF 划词后弹出的按钮。每个按钮都可以分别设置名称、提示词，以及插入时是替换还是补充。
+                </html:p>
+                <html:p class="zg-help">想手动换行时，可以输入 <html:code>/n</html:code> 或 <html:code>\n</html:code>。</html:p>
+                <html:div class="zg-inline-toggle">
+                    <html:input id="zotero-gemini-noun-explainer-enabled" class="zg-checkbox" type="checkbox" />
+                    <html:div class="zg-inline-toggle-body">
+                        <html:label class="zg-field-label" for="zotero-gemini-noun-explainer-enabled">启用“名词解释”</html:label>
+                        <html:p class="zg-help" style="margin: 0;">
+                            开启后，划词菜单会额外出现一个“名词解释”按钮。它会自动识别选中文字所在段落，并把问题拼成一句完整提问。
+                        </html:p>
+                        <html:pre id="zotero-gemini-noun-explainer-preview" class="zg-preview"></html:pre>
+                    </html:div>
+                </html:div>
+                <html:div id="zotero-gemini-menu-list" class="zg-menu-list"></html:div>
+                <html:div class="zg-footer">
+                    <button id="zotero-gemini-add-option-btn" class="zg-action-button" label="添加一个选项" />
+                    <html:span id="zotero-gemini-save-status" class="zg-status">已自动保存</html:span>
+                </html:div>
+            </html:div>
+
+            <html:div class="zg-settings-card">
+                <html:h2 class="zg-settings-title">传输 PDF</html:h2>
+                <html:p class="zg-settings-desc">
+                    点击“传输当前 PDF”时，会先发送这里的提示词，再附加当前 PDF 文件。
+                </html:p>
+                <html:p class="zg-help">这里同样支持 <html:code>/n</html:code> 或 <html:code>\n</html:code> 表示换行。</html:p>
+                <html:div class="zg-field-group" style="margin-top: 14px;">
+                    <html:label class="zg-field-label" for="zotero-gemini-pdf-prompt">PDF 提示词</html:label>
+                    <html:textarea
+                        id="zotero-gemini-pdf-prompt"
+                        class="zg-textarea zg-textarea-large"
+                    ></html:textarea>
+                </html:div>
+            </html:div>
+
+            <hbox align="center" pack="end" style="margin-top: 8px;">
+                <button id="zotero-gemini-reset-btn" label="恢复默认" />
             </hbox>
-        </groupbox>
+
+            <html:p class="zg-help">修改会自动保存。恢复默认会把快捷键、划词菜单和 PDF 提示词一起恢复为默认配置。</html:p>
+        </html:div>
     </vbox>
 </vbox>

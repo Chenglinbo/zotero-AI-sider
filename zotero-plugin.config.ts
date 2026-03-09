@@ -10,6 +10,9 @@ export default defineConfig({
 
     build: {
         assets: ["addon/**/*.*", "addon/chrome.manifest"],
+        fluent: {
+            dts: false,
+        },
         define: {
             ...pkg.config,
             author: pkg.author,

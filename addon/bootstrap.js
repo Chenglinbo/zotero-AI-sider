@@ -1,5 +1,5 @@
 /**
- * Zotero Gemini Bootstrap
+ * Zotero AI Sider Bootstrap
  */
 
 var chromeHandle;
@@ -36,7 +36,7 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
 
         await Zotero.ZoteroGemini.hooks.onStartup();
     } catch (e) {
-        Services.prompt.alert(null, "Zotero Gemini Diagnostic", "Error during startup: " + e + "\n" + (e.stack || ""));
+        Services.prompt.alert(null, "Zotero AI Sider Diagnostic", "Error during startup: " + e + "\n" + (e.stack || ""));
         Zotero.debug("[Gemini] Startup Error: " + e);
     }
 }
