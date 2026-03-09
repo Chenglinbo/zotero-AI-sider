@@ -1,7 +1,7 @@
 {
   "name": "zotero-ai-sider",
   "type": "module",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "AI sidebar for Zotero with Gemini and ChatGPT support",
   "config": {
     "addonName": "Zotero AI Sider",
@@ -13,7 +13,7 @@
   "author": "cheng",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cheng/zotero-ai-sider.git"
+    "url": "git+https://github.com/Chenglinbo/zotero-AI-sider.git"
   },
   "license": "MIT",
   "scripts": {
